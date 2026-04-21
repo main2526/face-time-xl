@@ -1,368 +1,216 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
-import { FaceLandmarker, FilesetResolver, DrawingUtils } from "@mediapipe/tasks-vision";
-import { Button } from "@/components/ui/button";
+import React, { useEffect, useRef, useState, useCallback } from "react";
+import {
+  FaceLandmarker,
+  FilesetResolver,
+  DrawingUtils,
+} from "@mediapipe/tasks-vision";
+import {
+  Video,
+  Mic,
+  Play,
+  Settings,
+  Download,
+  Camera,
+  ScanFace,
+  Sparkles,
+  Layers,
+  Activity,
+  Maximize,
+  AlertCircle,
+} from "lucide-react";
 
-type Status = "idle" | "loading" | "ready" | "error";
+// --- Realistic Avatar Mock Data ---
+const AVATARS = [
+  {
+    id: "a1",
+    name: "Elena (Professional)",
+    url: "https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=800&q=80",
+  },
+  {
+    id: "a2",
+    name: "Marcus (News Anchor)",
+    url: "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=800&q=80",
+  },
+  {
+    id: "a3",
+    name: "Sophia (Casual)",
+    url: "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?auto=format&fit=crop&w=800&q=80",
+  },
+];
 
-interface FaceData {
-  mouthOpen: number;
-  leftEyeOpen: number;
-  rightEyeOpen: number;
-  leftEyebrowRaise: number;
-  rightEyebrowRaise: number;
-  headRotationX: number;
-  headRotationY: number;
-  headRotationZ: number;
-}
+export default function DecartStudioClone() {
+  // UI State
+  const [activeTab, setActiveTab] = useState("realtime"); // 'realtime' or 'text'
+  const [selectedAvatar, setSelectedAvatar] = useState(AVATARS[0]);
+  const [isRendering, setIsRendering] = useState(false);
+  const [renderProgress, setRenderProgress] = useState(0);
 
-const FaceAvatar = () => {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const avatarCanvasRef = useRef<HTMLCanvasElement>(null);
+  // AI/Camera State
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
-  const rafRef = useRef<number | undefined>(undefined);
+  const rafRef = useRef<number | null>(null);
   const lastVideoTimeRef = useRef(-1);
 
-  const [status, setStatus] = useState<Status>("idle");
-  const [error, setError] = useState<string>("");
+  const [status, setStatus] = useState("idle");
+  const [error, setError] = useState("");
   const [faceFound, setFaceFound] = useState(false);
-  const [faceData, setFaceData] = useState<FaceData>({
+  const [faceData, setFaceData] = useState({
     mouthOpen: 0,
     leftEyeOpen: 1,
     rightEyeOpen: 1,
-    leftEyebrowRaise: 0,
-    rightEyebrowRaise: 0,
     headRotationX: 0,
     headRotationY: 0,
     headRotationZ: 0,
   });
 
-  const getErrorMessage = (error: unknown) => {
-    if (error instanceof Error) return error.message;
-    if (typeof error === "string") return error;
-    try {
-      return JSON.stringify(error) || "Could not start camera";
-    } catch {
-      return "Could not start camera";
-    }
-  };
-
-  const drawAvatar = useCallback((data: FaceData) => {
-    const canvas = avatarCanvasRef.current;
-    if (!canvas) return;
-    
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const w = canvas.width;
-    const h = canvas.height;
-    const centerX = w / 2 + data.headRotationY * 50;
-    const centerY = h / 2 + data.headRotationX * 30;
-
-    // Clear canvas
-    ctx.clearRect(0, 0, w, h);
-
-    // Save context for head rotation
-    ctx.save();
-    ctx.translate(centerX, centerY);
-    ctx.rotate(data.headRotationZ * 0.3);
-
-    // Head - soft gradient
-    const headGradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 120);
-    headGradient.addColorStop(0, "#FFE5B4");
-    headGradient.addColorStop(1, "#FFDAA0");
-    
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 100, 120, 0, 0, Math.PI * 2);
-    ctx.fillStyle = headGradient;
-    ctx.fill();
-    ctx.strokeStyle = "#E8C090";
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    // Hair
-    ctx.fillStyle = "#4A3728";
-    ctx.beginPath();
-    ctx.ellipse(0, -85, 90, 50, 0, Math.PI, 0);
-    ctx.fill();
-    
-    // Hair sides
-    ctx.beginPath();
-    ctx.ellipse(-85, -30, 25, 60, 0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(85, -30, 25, 60, -0.3, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Eyebrows
-    const leftEyebrowY = -45 - data.leftEyebrowRaise * 15;
-    const rightEyebrowY = -45 - data.rightEyebrowRaise * 15;
-    
-    ctx.strokeStyle = "#5D4037";
-    ctx.lineWidth = 6;
-    ctx.lineCap = "round";
-    
-    // Left eyebrow
-    ctx.beginPath();
-    ctx.moveTo(-55, leftEyebrowY + 5);
-    ctx.quadraticCurveTo(-40, leftEyebrowY - 5, -25, leftEyebrowY);
-    ctx.stroke();
-    
-    // Right eyebrow
-    ctx.beginPath();
-    ctx.moveTo(55, rightEyebrowY + 5);
-    ctx.quadraticCurveTo(40, rightEyebrowY - 5, 25, rightEyebrowY);
-    ctx.stroke();
-
-    // Eyes
-    const eyeY = -20;
-    const leftEyeHeight = 18 * data.leftEyeOpen;
-    const rightEyeHeight = 18 * data.rightEyeOpen;
-
-    // Left eye white
-    ctx.fillStyle = "#FFFFFF";
-    ctx.beginPath();
-    ctx.ellipse(-40, eyeY, 22, Math.max(leftEyeHeight, 2), 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "#D0C0B0";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Right eye white
-    ctx.beginPath();
-    ctx.ellipse(40, eyeY, 22, Math.max(rightEyeHeight, 2), 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Pupils (follow head rotation slightly)
-    const pupilOffsetX = data.headRotationY * 8;
-    const pupilOffsetY = data.headRotationX * 5;
-    
-    if (data.leftEyeOpen > 0.3) {
-      ctx.fillStyle = "#2E1810";
-      ctx.beginPath();
-      ctx.arc(-40 + pupilOffsetX, eyeY + pupilOffsetY, 10, 0, Math.PI * 2);
-      ctx.fill();
-      
-      // Eye highlight
-      ctx.fillStyle = "#FFFFFF";
-      ctx.beginPath();
-      ctx.arc(-44 + pupilOffsetX, eyeY - 4 + pupilOffsetY, 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    if (data.rightEyeOpen > 0.3) {
-      ctx.fillStyle = "#2E1810";
-      ctx.beginPath();
-      ctx.arc(40 + pupilOffsetX, eyeY + pupilOffsetY, 10, 0, Math.PI * 2);
-      ctx.fill();
-      
-      // Eye highlight
-      ctx.fillStyle = "#FFFFFF";
-      ctx.beginPath();
-      ctx.arc(36 + pupilOffsetX, eyeY - 4 + pupilOffsetY, 4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Nose
-    ctx.strokeStyle = "#D4A574";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(0, -5);
-    ctx.quadraticCurveTo(10, 20, 0, 30);
-    ctx.stroke();
-
-    // Cheeks (blush)
-    ctx.fillStyle = "rgba(255, 150, 150, 0.3)";
-    ctx.beginPath();
-    ctx.ellipse(-55, 20, 20, 12, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.beginPath();
-    ctx.ellipse(55, 20, 20, 12, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Mouth
-    const mouthY = 55;
-    const mouthOpenAmount = data.mouthOpen * 25;
-    
-    if (data.mouthOpen > 0.15) {
-      // Open mouth
-      ctx.fillStyle = "#8B4513";
-      ctx.beginPath();
-      ctx.ellipse(0, mouthY, 30, mouthOpenAmount, 0, 0, Math.PI * 2);
-      ctx.fill();
-      
-      // Tongue
-      if (data.mouthOpen > 0.4) {
-        ctx.fillStyle = "#E57373";
-        ctx.beginPath();
-        ctx.ellipse(0, mouthY + mouthOpenAmount * 0.3, 18, mouthOpenAmount * 0.5, 0, 0, Math.PI);
-        ctx.fill();
-      }
-      
-      // Teeth
-      ctx.fillStyle = "#FFFFFF";
-      ctx.beginPath();
-      ctx.ellipse(0, mouthY - mouthOpenAmount * 0.4, 25, Math.min(mouthOpenAmount * 0.3, 8), 0, Math.PI, 0);
-      ctx.fill();
-      
-      // Lips outline
-      ctx.strokeStyle = "#CC7777";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.ellipse(0, mouthY, 32, mouthOpenAmount + 3, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    } else {
-      // Closed mouth - smile
-      ctx.strokeStyle = "#CC7777";
-      ctx.lineWidth = 4;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.moveTo(-25, mouthY);
-      ctx.quadraticCurveTo(0, mouthY + 15, 25, mouthY);
-      ctx.stroke();
-    }
-
-    // Ears
-    ctx.fillStyle = "#FFDAA0";
-    ctx.strokeStyle = "#E8C090";
-    ctx.lineWidth = 2;
-    
-    // Left ear
-    ctx.beginPath();
-    ctx.ellipse(-100, -10, 15, 25, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    
-    // Right ear
-    ctx.beginPath();
-    ctx.ellipse(100, -10, 15, 25, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.restore();
-  }, []);
-
-  const start = async () => {
+  // Start Camera & MediaPipe
+  const startCamera = async () => {
     setStatus("loading");
     setError("");
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error("Camera access is not supported in this browser.");
+        throw new Error("Camera access is not supported.");
       }
 
       const vision = await FilesetResolver.forVisionTasks(
         "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.34/wasm"
       );
 
-      const createLandmarker = async (delegate: "GPU" | "CPU") =>
-        FaceLandmarker.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath:
-              "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-            delegate,
-          },
-          runningMode: "VIDEO",
-          numFaces: 1,
-          outputFaceBlendshapes: true,
-          outputFacialTransformationMatrixes: true,
-        });
-
-      try {
-        landmarkerRef.current = await createLandmarker("GPU");
-      } catch (innerError) {
-        console.warn("GPU delegate unavailable, falling back to CPU:", innerError);
-        landmarkerRef.current = await createLandmarker("CPU");
-      }
+      landmarkerRef.current = await FaceLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath:
+            "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+          delegate: "GPU",
+        },
+        runningMode: "VIDEO",
+        numFaces: 1,
+        outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: true,
+      });
 
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user", width: 640, height: 480 },
         audio: false,
       });
-      const video = videoRef.current!;
-      video.srcObject = stream;
-      await new Promise<void>((res) => {
+
+      const video = videoRef.current;
+      if (video) {
+        video.srcObject = stream;
         video.onloadedmetadata = () => {
           video.play();
-          res();
+          setStatus("ready");
+          loop();
         };
-      });
-      setStatus("ready");
-      loop();
-    } catch (e: unknown) {
-      console.error("FaceAvatar start error:", e);
-      setError(getErrorMessage(e));
+      }
+    } catch (e) {
+      console.error(e);
+      setError("Failed to initialize AI Engine or Camera.");
       setStatus("error");
     }
   };
 
-  const stop = () => {
+  const stopCamera = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
     const v = videoRef.current;
     if (v?.srcObject) {
-      (v.srcObject as MediaStream).getTracks().forEach((t) => t.stop());
+      (v.srcObject as MediaStream)
+        .getTracks()
+        .forEach((t: MediaStreamTrack) => t.stop());
       v.srcObject = null;
     }
     setStatus("idle");
     setFaceFound(false);
   };
 
+  // Main Detection Loop
   const loop = () => {
-    const video = videoRef.current!;
-    const landmarker = landmarkerRef.current!;
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    const landmarker = landmarkerRef.current;
 
-    if (video.readyState >= 2) {
+    if (video && canvas && landmarker && video.readyState >= 2) {
+      // Sync canvas size to video
+      if (canvas.width !== video.videoWidth) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+      }
+
       if (video.currentTime !== lastVideoTimeRef.current) {
         lastVideoTimeRef.current = video.currentTime;
         const result = landmarker.detectForVideo(video, performance.now());
-        
-        if (result.faceLandmarks && result.faceLandmarks.length > 0) {
-          setFaceFound(true);
-          
-          const landmarks = result.faceLandmarks[0];
-          const blendshapes = result.faceBlendshapes?.[0]?.categories || [];
-          
-          // Get blendshape values
-          const getBlendshape = (name: string) => {
-            const shape = blendshapes.find(s => s.categoryName === name);
-            return shape?.score || 0;
-          };
+        const ctx = canvas.getContext("2d");
 
-          // Calculate head rotation from landmarks
-          const nose = landmarks[1];
-          const leftEye = landmarks[33];
-          const rightEye = landmarks[263];
-          const forehead = landmarks[10];
-          const chin = landmarks[152];
+        if (ctx) {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-          // Head rotation Y (left-right)
-          const headRotationY = (nose.x - 0.5) * 2;
-          
-          // Head rotation X (up-down)
-          const headRotationX = (nose.y - 0.5) * 2;
-          
-          // Head rotation Z (tilt)
-          const eyeAngle = Math.atan2(
-            rightEye.y - leftEye.y,
-            rightEye.x - leftEye.x
-          );
+          if (result.faceLandmarks && result.faceLandmarks.length > 0) {
+            setFaceFound(true);
+            const landmarks = result.faceLandmarks[0];
+            const blendshapes = result.faceBlendshapes?.[0]?.categories || [];
 
-          const newFaceData: FaceData = {
-            mouthOpen: getBlendshape("jawOpen"),
-            leftEyeOpen: 1 - getBlendshape("eyeBlinkLeft"),
-            rightEyeOpen: 1 - getBlendshape("eyeBlinkRight"),
-            leftEyebrowRaise: getBlendshape("browOuterUpLeft") + getBlendshape("browInnerUp") * 0.5,
-            rightEyebrowRaise: getBlendshape("browOuterUpRight") + getBlendshape("browInnerUp") * 0.5,
-            headRotationX,
-            headRotationY,
-            headRotationZ: eyeAngle,
-          };
+            // Draw High-Tech Facial Mesh
+            const drawingUtils = new DrawingUtils(ctx);
+            ctx.lineWidth = 1.5;
 
-          setFaceData(newFaceData);
-          drawAvatar(newFaceData);
-        } else {
-          setFaceFound(false);
+            // Style the mesh to look like a pro AI capture tool
+            ctx.strokeStyle = "rgba(0, 255, 170, 0.4)"; // Neon green
+            drawingUtils.drawConnectors(
+              landmarks,
+              FaceLandmarker.FACE_LANDMARKS_TESSELATION,
+              { color: "rgba(0, 255, 170, 0.15)", lineWidth: 1 }
+            );
+            drawingUtils.drawConnectors(
+              landmarks,
+              FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE,
+              { color: "#00ffa2", lineWidth: 2 }
+            );
+            drawingUtils.drawConnectors(
+              landmarks,
+              FaceLandmarker.FACE_LANDMARKS_LEFT_EYE,
+              { color: "#00ffa2", lineWidth: 2 }
+            );
+            drawingUtils.drawConnectors(
+              landmarks,
+              FaceLandmarker.FACE_LANDMARKS_FACE_OVAL,
+              { color: "#00ffa2", lineWidth: 2 }
+            );
+            drawingUtils.drawConnectors(
+              landmarks,
+              FaceLandmarker.FACE_LANDMARKS_LIPS,
+              { color: "#ff007f", lineWidth: 2 }
+            ); // Neon pink for lips
+
+            // Extract Data for Pseudo-3D Driving
+            const getBlendshape = (name: string) =>
+              blendshapes.find((s: any) => s.categoryName === name)?.score || 0;
+
+            const nose = landmarks[1];
+            const leftEye = landmarks[33];
+            const rightEye = landmarks[263];
+
+            // Calculate rotation metrics
+            const headRotationY = (nose.x - 0.5) * 2;
+            const headRotationX = (nose.y - 0.5) * 2;
+            const eyeAngle = Math.atan2(
+              rightEye.y - leftEye.y,
+              rightEye.x - leftEye.x
+            );
+
+            setFaceData({
+              mouthOpen: getBlendshape("jawOpen"),
+              leftEyeOpen: 1 - getBlendshape("eyeBlinkLeft"),
+              rightEyeOpen: 1 - getBlendshape("eyeBlinkRight"),
+              headRotationX,
+              headRotationY,
+              headRotationZ: eyeAngle,
+            });
+          } else {
+            setFaceFound(false);
+          }
         }
       }
     }
@@ -370,115 +218,343 @@ const FaceAvatar = () => {
   };
 
   useEffect(() => {
-    // Set canvas size
-    const canvas = avatarCanvasRef.current;
-    if (canvas) {
-      canvas.width = 400;
-      canvas.height = 400;
-      // Draw initial avatar
-      drawAvatar(faceData);
-    }
-  }, [drawAvatar, faceData]);
+    return () => stopCamera();
+  }, []);
 
-  useEffect(() => () => stop(), []);
+  // Simulate rendering process for text-to-video mode
+  const handleRender = () => {
+    setIsRendering(true);
+    setRenderProgress(0);
+    const interval = setInterval(() => {
+      setRenderProgress((prev) => {
+        if (prev >= 100) {
+          clearInterval(interval);
+          setTimeout(() => setIsRendering(false), 500);
+          return 100;
+        }
+        return prev + 2;
+      });
+    }, 100);
+  };
 
   return (
-    <div className="flex flex-col items-center gap-8 p-6">
-      <h1 className="text-3xl font-bold text-foreground">Face Avatar Mirror</h1>
-      <p className="text-muted-foreground text-center max-w-md">
-        Your avatar will mimic your facial expressions in real-time - open your mouth, blink, raise your eyebrows!
-      </p>
-      
-      <div className="flex flex-col md:flex-row gap-6 items-center">
-        {/* Video preview (small) */}
-        <div className="relative">
-          <div className="w-48 h-36 rounded-xl overflow-hidden bg-muted border-2 border-border shadow-sm">
-            <video 
-              ref={videoRef} 
-              className="w-full h-full object-cover scale-x-[-1]" 
-              playsInline 
-              muted 
-            />
-            {status !== "ready" && (
-              <div className="absolute inset-0 flex items-center justify-center bg-muted">
-                <span className="text-muted-foreground text-sm">Camera off</span>
+    <div className="min-h-screen bg-zinc-950 text-zinc-100 font-sans flex flex-col overflow-hidden">
+      {/* Top Navbar */}
+      <header className="h-16 border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-md flex items-center justify-between px-6 shrink-0 z-10">
+        <div className="flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-linear-to-tr from-emerald-400 to-cyan-500 flex items-center justify-center">
+            <Sparkles className="w-5 h-5 text-zinc-950" />
+          </div>
+          <h1 className="text-xl font-bold tracking-tight">
+            Face<span className="font-light text-zinc-400">Time</span> 
+          </h1>
+        </div>
+        <div className="flex items-center gap-4">
+          <span className="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-zinc-900 border border-zinc-800">
+            <Activity className="w-3 h-3 text-emerald-400" /> System Online
+          </span>
+          <button className="bg-zinc-100 hover:bg-white text-zinc-900 px-4 py-2 rounded-lg text-sm font-semibold transition-colors flex items-center gap-2">
+            <Download className="w-4 h-4" /> Export Video
+          </button>
+        </div>
+      </header>
+
+      {/* Main Workspace */}
+      <main className="flex-1 flex overflow-hidden">
+        {/* Left Sidebar - Avatars */}
+        <aside className="w-72 border-r border-zinc-800 bg-zinc-900/30 p-4 hidden lg:flex lg:flex-col overflow-y-auto">
+          <h2 className="text-xs font-bold text-zinc-500 uppercase tracking-wider mb-4 flex items-center gap-2">
+            <ScanFace className="w-4 h-4" /> Realistic Avatars
+          </h2>
+          <div className="space-y-3">
+            {AVATARS.map((avatar) => (
+              <button
+                key={avatar.id}
+                onClick={() => setSelectedAvatar(avatar)}
+                className={`relative w-full aspect-4/3 rounded-xl overflow-hidden border-2 transition-all group ${
+                  selectedAvatar.id === avatar.id
+                    ? "border-emerald-500 shadow-[0_0_15px_rgba(16,185,129,0.3)]"
+                    : "border-transparent hover:border-zinc-700"
+                }`}
+              >
+                <img
+                  src={avatar.url}
+                  alt={avatar.name}
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                />
+                <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/80 to-transparent p-3 text-left">
+                  <span className="text-sm font-medium">{avatar.name}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-8 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm">
+            <AlertCircle className="w-5 h-5 mb-2" />
+            <strong>Architecture Note:</strong> Yorgeni esto es solo el principio
+             la tipa estaba hablando en el telefono con alguien y mandando
+            corazoncitos ggg aprovecha antes del viernes
+          </div>
+        </aside>
+
+        {/* Center Panel - Viewport */}
+        <section className="flex-1 flex flex-col bg-zinc-950 relative">
+          {/* Mode Switcher */}
+          <div className="absolute top-6 left-1/2 -translate-x-1/2 z-20 flex p-1 bg-zinc-900 rounded-lg border border-zinc-800 shadow-2xl">
+            <button
+              onClick={() => setActiveTab("text")}
+              className={`px-6 py-2 rounded-md text-sm font-medium transition-all ${
+                activeTab === "text"
+                  ? "bg-zinc-800 text-white shadow"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Mic className="w-4 h-4 inline-block mr-2" /> Text to Video
+            </button>
+            <button
+              onClick={() => setActiveTab("realtime")}
+              className={`px-6 py-2 rounded-md text-sm font-medium transition-all flex items-center gap-2 ${
+                activeTab === "realtime"
+                  ? "bg-zinc-800 text-white shadow"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Camera className="w-4 h-4" /> Realtime Driving
+            </button>
+          </div>
+
+          <div className="flex-1 p-6 pt-24 flex items-center justify-center relative">
+            {/* --- REALTIME DRIVING MODE --- */}
+            {activeTab === "realtime" && (
+              <div className="w-full max-w-5xl grid grid-cols-1 xl:grid-cols-2 gap-8 items-center">
+                {/* Camera / MoCap View */}
+                <div className="flex flex-col gap-3">
+                  <div className="flex justify-between items-end">
+                    <h3 className="text-sm font-medium text-zinc-400 flex items-center gap-2">
+                      <Layers className="w-4 h-4" /> MoCap Input
+                    </h3>
+                    {status === "ready" && (
+                      <span className="flex w-2 h-2 bg-red-500 rounded-full animate-pulse"></span>
+                    )}
+                  </div>
+
+                  <div className="relative aspect-video rounded-2xl overflow-hidden bg-zinc-900 border border-zinc-800 ring-1 ring-white/5">
+                    <video
+                      ref={videoRef}
+                      className="absolute inset-0 w-full h-full object-cover scale-x-[-1]"
+                      playsInline
+                      muted
+                    />
+                    <canvas
+                      ref={canvasRef}
+                      className="absolute inset-0 w-full h-full object-cover scale-x-[-1] z-10"
+                    />
+
+                    {status !== "ready" && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-900/90 backdrop-blur-sm z-20">
+                        {status === "loading" ? (
+                          <div className="flex flex-col items-center gap-4">
+                            <div className="w-8 h-8 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
+                            <span className="text-zinc-400 text-sm">
+                              Loading Neural Engine...
+                            </span>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={startCamera}
+                            className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 px-6 py-3 rounded-xl font-semibold flex items-center gap-2 transition-all shadow-[0_0_20px_rgba(16,185,129,0.2)]"
+                          >
+                            <Camera className="w-5 h-5" /> Enable Camera Driver
+                          </button>
+                        )}
+                        {error && (
+                          <p className="text-red-400 mt-4 text-sm max-w-xs text-center">
+                            {error}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* MoCap Telemetry */}
+                  {status === "ready" && faceFound && (
+                    <div className="grid grid-cols-4 gap-2 text-xs font-mono">
+                      <div className="bg-zinc-900 p-2 rounded-lg border border-zinc-800">
+                        <div className="text-zinc-500 mb-1">YAW</div>
+                        <div className="text-emerald-400">
+                          {(faceData.headRotationY * 100).toFixed(0)}
+                        </div>
+                      </div>
+                      <div className="bg-zinc-900 p-2 rounded-lg border border-zinc-800">
+                        <div className="text-zinc-500 mb-1">PITCH</div>
+                        <div className="text-emerald-400">
+                          {(faceData.headRotationX * 100).toFixed(0)}
+                        </div>
+                      </div>
+                      <div className="bg-zinc-900 p-2 rounded-lg border border-zinc-800">
+                        <div className="text-zinc-500 mb-1">MOUTH</div>
+                        <div className="text-emerald-400">
+                          {(faceData.mouthOpen * 100).toFixed(0)}%
+                        </div>
+                      </div>
+                      <div className="bg-zinc-900 p-2 rounded-lg border border-zinc-800">
+                        <div className="text-zinc-500 mb-1">EYES</div>
+                        <div className="text-emerald-400">
+                          {(
+                            ((faceData.leftEyeOpen + faceData.rightEyeOpen) /
+                              2) *
+                            100
+                          ).toFixed(0)}
+                          %
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* AI Output / Pseudo 3D View */}
+                <div className="flex flex-col gap-3">
+                  <h3 className="text-sm font-medium text-zinc-400 flex items-center gap-2">
+                    <Video className="w-4 h-4" /> Live AI Render (Simulation)
+                  </h3>
+
+                  <div className="relative aspect-video rounded-2xl overflow-hidden bg-zinc-900 border border-zinc-800 perspective-[1000px] flex items-center justify-center shadow-2xl">
+                    {/* The Pseudo-3D Realistic Avatar */}
+                    {/* We use CSS transforms mapping the real-time face data to the high-res image */}
+                    <div
+                      className="w-full h-full absolute inset-0 transition-transform duration-75 ease-out"
+                      style={{
+                        transform:
+                          status === "ready"
+                            ? `
+                          rotateY(${faceData.headRotationY * 30}deg) 
+                          rotateX(${-faceData.headRotationX * 30}deg)
+                          rotateZ(${faceData.headRotationZ}rad)
+                          scale(1.1)
+                        `
+                            : "none",
+                        transformOrigin: "center center",
+                        boxShadow:
+                          status === "ready"
+                            ? `
+                          ${-faceData.headRotationY * 20}px ${
+                                faceData.headRotationX * 20
+                              }px 50px rgba(0,0,0,0.5) inset
+                        `
+                            : "none",
+                      }}
+                    >
+                      <img
+                        src={selectedAvatar.url}
+                        alt="Avatar Rendering"
+                        className="w-full h-full object-cover"
+                      />
+
+                      {/* Fake Mouth Movement Overlay (Opacity based on mouth open) */}
+                      <div
+                        className="absolute inset-0 bg-black mix-blend-overlay transition-opacity duration-75"
+                        style={{ opacity: faceData.mouthOpen * 0.5 }}
+                      />
+                    </div>
+
+                    {status === "ready" && !faceFound && (
+                      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center">
+                        <span className="text-zinc-300 font-medium tracking-widest uppercase text-sm">
+                          Face not detected
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {status === "ready" && (
+                    <button
+                      onClick={stopCamera}
+                      className="w-full py-3 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-xl font-medium transition-colors border border-red-500/20 text-sm"
+                    >
+                      Stop Streaming
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* --- TEXT TO VIDEO MODE --- */}
+            {activeTab === "text" && (
+              <div className="w-full max-w-4xl flex flex-col gap-6">
+                {/* Main Video Player Placeholder */}
+                <div className="relative w-full aspect-video xl:aspect-21/9 bg-zinc-900 rounded-3xl overflow-hidden border border-zinc-800 shadow-2xl flex items-center justify-center group">
+                  <img
+                    src={selectedAvatar.url}
+                    alt="Video Canvas"
+                    className="absolute inset-0 w-full h-full object-cover opacity-60"
+                  />
+
+                  {isRendering ? (
+                    <div className="absolute inset-0 bg-zinc-950/80 backdrop-blur-md flex flex-col items-center justify-center gap-6">
+                      <div className="w-64 h-2 bg-zinc-800 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-linear-to-r from-emerald-400 to-cyan-500 transition-all duration-100 ease-linear"
+                          style={{ width: `${renderProgress}%` }}
+                        />
+                      </div>
+                      <p className="text-zinc-300 font-mono text-sm">
+                        Rendering Neural Frames... {renderProgress}%
+                      </p>
+                    </div>
+                  ) : (
+                    <button className="relative w-20 h-20 rounded-full bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center group-hover:scale-110 group-hover:bg-white/20 transition-all">
+                      <Play className="w-8 h-8 text-white fill-white ml-1" />
+                    </button>
+                  )}
+
+                  <div className="absolute top-4 right-4 flex gap-2">
+                    <button className="p-2 bg-black/40 backdrop-blur-md rounded-lg hover:bg-black/60 transition-colors">
+                      <Settings className="w-4 h-4 text-zinc-300" />
+                    </button>
+                    <button className="p-2 bg-black/40 backdrop-blur-md rounded-lg hover:bg-black/60 transition-colors">
+                      <Maximize className="w-4 h-4 text-zinc-300" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Script Input Panel */}
+                <div className="bg-zinc-900/50 border border-zinc-800 rounded-2xl p-4 flex flex-col gap-4">
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-medium text-zinc-400">
+                      Script Generation
+                    </label>
+                    <span className="text-xs text-zinc-500">
+                      0 / 1000 characters
+                    </span>
+                  </div>
+                  <textarea
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-4 text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/50 resize-none h-32"
+                    placeholder="Type what you want the realistic avatar to say here... (e.g. 'Welcome to our next-generation AI platform.')"
+                    defaultValue="Hello there! I am a hyper-realistic AI avatar. Type a script here, and I will generate a broadcast-quality video saying your exact words."
+                  />
+                  <div className="flex justify-between items-center mt-2">
+                    <div className="flex items-center gap-3">
+                      <button className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-sm font-medium transition-colors border border-zinc-700">
+                        🗣️ Select Voice
+                      </button>
+                      <span className="text-sm text-zinc-400">
+                        Current: Experimental Bots
+                      </span>
+                    </div>
+                    <button
+                      onClick={handleRender}
+                      disabled={isRendering}
+                      className="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 px-8 py-3 rounded-xl font-bold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {isRendering ? "Generating..." : "Generate Video"}
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </div>
-          <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 text-xs text-muted-foreground">
-            Your camera
-          </span>
-        </div>
-
-        {/* Avatar display */}
-        <div className="relative">
-          <div className="w-80 h-80 rounded-2xl overflow-hidden bg-gradient-to-br from-sky-100 to-indigo-100 dark:from-sky-900 dark:to-indigo-900 border-4 border-primary/20 shadow-lg">
-            <canvas 
-              ref={avatarCanvasRef} 
-              className="w-full h-full"
-            />
-          </div>
-          {status === "ready" && (
-            <div className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-primary px-4 py-1 text-xs font-medium text-primary-foreground shadow-md">
-              {faceFound ? "Face detected" : "Looking for face..."}
-            </div>
-          )}
-          <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 text-xs text-muted-foreground">
-            Your avatar
-          </span>
-        </div>
-      </div>
-
-      {status === "error" && (
-        <div className="bg-destructive/10 text-destructive px-4 py-2 rounded-lg text-sm">
-          {error}
-        </div>
-      )}
-
-      <div className="flex gap-3 mt-4">
-        {status !== "ready" ? (
-          <Button
-            size="lg"
-            onClick={start}
-            disabled={status === "loading"}
-            className="px-8"
-          >
-            {status === "loading" ? "Loading model..." : "Start Camera"}
-          </Button>
-        ) : (
-          <Button
-            size="lg"
-            variant="secondary"
-            onClick={stop}
-            className="px-8"
-          >
-            Stop
-          </Button>
-        )}
-      </div>
-
-      {status === "ready" && faceFound && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm text-muted-foreground mt-4">
-          <div className="bg-muted/50 rounded-lg px-3 py-2 text-center">
-            <div className="font-medium text-foreground">Mouth</div>
-            <div>{Math.round(faceData.mouthOpen * 100)}%</div>
-          </div>
-          <div className="bg-muted/50 rounded-lg px-3 py-2 text-center">
-            <div className="font-medium text-foreground">Left Eye</div>
-            <div>{Math.round(faceData.leftEyeOpen * 100)}%</div>
-          </div>
-          <div className="bg-muted/50 rounded-lg px-3 py-2 text-center">
-            <div className="font-medium text-foreground">Right Eye</div>
-            <div>{Math.round(faceData.rightEyeOpen * 100)}%</div>
-          </div>
-          <div className="bg-muted/50 rounded-lg px-3 py-2 text-center">
-            <div className="font-medium text-foreground">Eyebrows</div>
-            <div>{Math.round(((faceData.leftEyebrowRaise + faceData.rightEyebrowRaise) / 2) * 100)}%</div>
-          </div>
-        </div>
-      )}
+        </section>
+      </main>
     </div>
   );
-};
-
-export default FaceAvatar;
+}
